@@ -1,10 +1,14 @@
-// 外观刮擦 v13：思源桌面端 / 网页端代码片段，Alt+X。
-// 选中文字时清除选中部分的外观；仅有光标时清除当前段落的 style。
+// 外观刮擦 v13.1：思源桌面端 / 网页端代码片段，Alt+X。
+// 有外观时清除；无外观时交回思源，应用上次使用的外观。
 // 依赖思源内部编辑器接口，升级后请回归测试。验证版本见 README。
 (() => {
     'use strict';
     const key = '__siyuanStyleRemover';
     window[key]?.destroy();
+    const blockAppearance = ['color', 'background-color', 'font-size', 'font-family',
+        '-webkit-text-fill-color', '-webkit-text-stroke', '-webkit-text-stroke-width',
+        '-webkit-text-stroke-color', 'text-shadow', '--b3-parent-background'];
+    const hasBlockAppearance = block => blockAppearance.some(name => block.style.getPropertyValue(name).trim());
 
     function findEditor(block) {
         const editors = [];
@@ -135,8 +139,11 @@
         if (!editable.contains(range.endContainer)) return 'cross-block';
         if (typeof editor.updateBatchTransaction !== 'function') return 'unsupported';
         if (range.collapsed) {
-            if (!block.getAttribute('style')?.trim()) return 'unchanged';
-            editor.updateBatchTransaction([block], element => element.removeAttribute('style'));
+            if (!hasBlockAppearance(block)) return 'unchanged';
+            editor.updateBatchTransaction([block], element => {
+                blockAppearance.forEach(name => element.style.removeProperty(name));
+                if (!element.getAttribute('style')?.trim()) element.removeAttribute('style');
+            });
         } else {
             if (!hasSelectedStyle(range, editable)) return 'unchanged';
             const start = textOffset(editable, range.startContainer, range.startOffset);
@@ -155,6 +162,10 @@
             event.shiftKey || event.metaKey || event.key.toLowerCase() !== 'x') return;
         const current = context();
         if (!current) return;
+        if (!current.editable.contains(current.range.endContainer)) return;
+        // Alt+X 同时是思源“最近外观”的快捷键，无可擦除外观时必须放行。
+        if (current.range.collapsed ? !hasBlockAppearance(current.block) :
+            !hasSelectedStyle(current.range, current.editable)) return;
         event.preventDefault();
         event.stopImmediatePropagation();
         try {
@@ -164,7 +175,7 @@
         }
     }
 
-    // window 捕获阶段先于旧版 document 监听器；重复加载新版时移除旧监听。
+    // 仅在擦除时阻止后续处理；重复加载新版时移除旧监听。
     window.addEventListener('keydown', onKeydown, true);
     window[key] = {
         run: () => run(),
